@@ -1,0 +1,3154 @@
+===================================================================
+المشروع: Arabic URL Shortener (Next.js + Prisma + PostgreSQL)
+هذا ملف مدمج لجميع ملفات الكود المصدري للقراءة فقط - تم نسخ كل
+ملف بمحتواه الأصلي بدون أي تعديل، مع بيان مسار الملف الأصلي قبل كل قسم.
+هذا الملف غير قابل للتشغيل بذاته (المشروع الأصلي يحتاج سيرفر Next.js + قاعدة بيانات).
+===================================================================
+
+
+###################################################################
+# FILE: .env.example
+###################################################################
+
+# PostgreSQL connection string
+DATABASE_URL="postgresql://user:password@localhost:5432/url_shortener?schema=public"
+
+# Long random secret used to sign admin session cookies (JWT).
+# Generate one with: openssl rand -base64 48
+SESSION_SECRET="change-this-to-a-long-random-string"
+
+# The only IP address allowed to access the admin area.
+ADMIN_ALLOWED_IP="62.201.248.95"
+
+# The public base URL of your deployed site (used to build short links).
+NEXT_PUBLIC_BASE_URL="http://localhost:3000"
+
+
+###################################################################
+# FILE: .gitignore
+###################################################################
+
+# dependencies
+node_modules/
+
+# next.js
+.next/
+out/
+
+# production
+build/
+
+# env files
+.env
+.env.local
+.env.*.local
+
+# misc
+.DS_Store
+*.pem
+npm-debug.log*
+
+# prisma
+prisma/migrations/dev.db
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+
+###################################################################
+# FILE: README.md
+###################################################################
+
+# مختصر الروابط العربي (Arabic URL Shortener)
+
+موقع عربي (RTL) لاختصار الروابط بتصميم عصري غامق مع لمسات حمراء، مبني باستخدام
+Next.js و Prisma و PostgreSQL.
+
+## المتطلبات (Requirements)
+
+- Node.js 18.18 أو أحدث
+- قاعدة بيانات PostgreSQL (يمكن استخدام خدمة مثل Supabase, Neon, Railway, أو خادم محلي)
+
+## خطوات التشغيل (Setup steps)
+
+### 1. تثبيت الحزم
+
+```bash
+npm install
+```
+
+### 2. ضبط متغيرات البيئة
+
+انسخ ملف `.env.example` إلى `.env` وعدّل القيم:
+
+```bash
+cp .env.example .env
+```
+
+ثم افتح `.env` وعدّل:
+
+- `DATABASE_URL` — رابط الاتصال بقاعدة بيانات PostgreSQL الخاصة بك.
+- `SESSION_SECRET` — قيمة عشوائية طويلة وسرية (يمكن توليدها بالأمر `openssl rand -base64 48`).
+- `ADMIN_ALLOWED_IP` — عنوان IP المسموح له بالدخول إلى لوحة التحكم (مضبوط مسبقًا على `62.201.248.95`).
+- `NEXT_PUBLIC_BASE_URL` — رابط الموقع بعد النشر (مثل `https://yourdomain.com`).
+
+### 3. إنشاء الجداول في قاعدة البيانات
+
+```bash
+npm run db:push
+```
+
+هذا الأمر يقرأ `prisma/schema.prisma` وينشئ الجداول الأربعة:
+`links`, `clicks`, `settings`, `admin`.
+
+### 4. تشغيل المشروع
+
+```bash
+npm run dev
+```
+
+افتح المتصفح على `http://localhost:3000`.
+
+- إذا كان عنوان IP الخاص بك يطابق `ADMIN_ALLOWED_IP`، ستظهر لك صفحة **إعداد
+  كلمة مرور المشرف** عند أول زيارة فقط. بعد إنشائها لن تظهر هذه الصفحة مرة
+  أخرى، وستحتاج لتسجيل الدخول بكلمة المرور هذه في كل مرة.
+- أي عنوان IP آخر لن يرى صفحات الإعداد أو تسجيل الدخول أو لوحة التحكم، وستظهر
+  له رسالة "غير مصرح لك بالدخول" بدلاً من ذلك.
+
+## ⚠️ ملاحظة مهمة بخصوص التحقق من عنوان IP
+
+التحقق من عنوان IP يعتمد على رؤوس الطلب (مثل `x-forwarded-for`) التي يرسلها
+الخادم الوسيط (proxy) الذي يستقبل الطلب أولاً (مثل Vercel أو Nginx أو
+Cloudflare). **هذه الرؤوس يمكن انتحالها من طرف العميل في حالات معينة إن لم
+يكن الخادم الوسيط يتولى تعيينها بشكل موثوق.**
+
+لهذا السبب، تم تصميم الحماية في هذا المشروع على طبقتين معًا، لا طبقة واحدة:
+
+1. **التحقق من عنوان IP** (كما طُلب في المواصفات).
+2. **جلسة مشرف موقعة ومشفّرة (JWT) داخل كوكي `httpOnly`** — وهذه هي طبقة
+   الحماية الفعلية التي تمنع أي شخص من الوصول إلى لوحة التحكم دون كلمة المرور
+   الصحيحة، حتى إذا تمكن من تجاوز التحقق من عنوان IP بطريقة ما.
+
+تأكد من أن مزود الاستضافة الذي تستخدمه يضبط رأس `x-forwarded-for` بشكل صحيح
+وغير قابل للتزييف من طرف الزائر (معظم المزودات الكبرى مثل Vercel تفعل ذلك
+بشكل آمن تلقائيًا).
+
+## هيكل قاعدة البيانات (Database tables)
+
+- **admin** — يخزن كلمة مرور المشرف المشفّرة (bcrypt). صف واحد فقط.
+- **links** — الروابط المختصرة (الكود، الرابط الأصلي، العنوان).
+- **clicks** — سجل كل نقرة على زر "الانتقال إلى الرابط" (للإحصائيات).
+- **settings** — روابط المهام الاجتماعية (يوتيوب، تيليجرام). صف واحد فقط.
+
+## البنية التقنية (Tech stack)
+
+- **Next.js 14** (App Router)
+- **TailwindCSS** للتصميم
+- **Prisma ORM** + **PostgreSQL** لقاعدة البيانات
+- **jose** لتوليد وتوقيع جلسات تسجيل الدخول (JWT في كوكي httpOnly)
+- **bcryptjs** لتشفير كلمة مرور المشرف
+- **nanoid** لتوليد الأكواد المختصرة الاحتياطية
+
+## صفحات المشروع (Pages)
+
+| الصفحة | الوصف |
+|---|---|
+| `/setup` | إعداد كلمة مرور المشرف (تظهر مرة واحدة فقط) |
+| `/login` | تسجيل دخول المشرف |
+| `/` | الصفحة الرئيسية (ترحيب + إنشاء رابط للمشرف فقط) |
+| `/s/[code]` | صفحة الرابط المختصر (المهام ثم الانتقال) |
+| `/admin` | لوحة التحكم الرئيسية |
+| `/admin/links` | إدارة الروابط (تعديل / حذف) |
+| `/admin/links/[id]` | تعديل رابط محدد |
+| `/admin/stats` | الإحصائيات |
+| `/admin/settings` | إعدادات روابط المهام |
+
+## الأمان (Security notes)
+
+- كلمة مرور المشرف مشفّرة بـ bcrypt (12 rounds) ولا تُخزَّن أبدًا كنص واضح.
+- الجلسة عبارة عن JWT موقّع بـ `SESSION_SECRET`، مخزّن في كوكي `httpOnly` و
+  `secure` (في بيئة الإنتاج) و `sameSite=lax`.
+- جميع نقاط API الخاصة بالإدارة (`/api/links`, `/api/settings` للتعديل، إلخ)
+  محمية بفحص مزدوج: عنوان IP + الجلسة الموقعة، بشكل مستقل عن واجهة المستخدم.
+- صفحة `/setup` لا يمكن استخدامها لإعادة إنشاء كلمة المرور إذا كان حساب
+  المشرف موجودًا بالفعل — يتم رفض الطلب من الخادم مباشرة.
+
+
+###################################################################
+# FILE: next.config.js
+###################################################################
+
+/** @type {import('next').NextConfig} */
+const nextConfig = {
+  reactStrictMode: true,
+};
+
+module.exports = nextConfig;
+
+
+###################################################################
+# FILE: package.json
+###################################################################
+
+{
+  "name": "arabic-url-shortener",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "prisma generate && next build",
+    "start": "next start",
+    "postinstall": "prisma generate",
+    "db:push": "prisma db push",
+    "db:studio": "prisma studio"
+  },
+  "dependencies": {
+    "next": "14.2.5",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "@prisma/client": "^5.18.0",
+    "bcryptjs": "^2.4.3",
+    "jose": "^5.6.3",
+    "nanoid": "^5.0.7"
+  },
+  "devDependencies": {
+    "prisma": "^5.18.0",
+    "tailwindcss": "^3.4.7",
+    "postcss": "^8.4.40",
+    "autoprefixer": "^10.4.19",
+    "typescript": "^5.5.4",
+    "@types/node": "^20.14.13",
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "@types/bcryptjs": "^2.4.6"
+  }
+}
+
+
+###################################################################
+# FILE: postcss.config.js
+###################################################################
+
+module.exports = {
+  plugins: {
+    tailwindcss: {},
+    autoprefixer: {},
+  },
+};
+
+
+###################################################################
+# FILE: prisma/schema.prisma
+###################################################################
+
+// Prisma schema for Arabic URL Shortener
+// Database: PostgreSQL
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Stores the single admin account & hashed password
+model Admin {
+  id           String   @id @default(cuid())
+  passwordHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+// Short links created by the admin
+model Link {
+  id          String   @id @default(cuid())
+  code        String   @unique // the short code, e.g. "aZ3kQ1"
+  originalUrl String
+  title       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  clicks      Click[]
+}
+
+// One row per completed redirect (used for statistics)
+model Click {
+  id        String   @id @default(cuid())
+  linkId    String
+  link      Link     @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  ip        String?
+  userAgent String?
+
+  @@index([linkId])
+}
+
+// Single-row settings table: social task links shown on every short-link page
+model Settings {
+  id               String   @id @default(cuid())
+  youtubeChannelUrl String  @default("")
+  youtubeVideoUrl   String  @default("")
+  telegramUrl       String  @default("")
+  updatedAt         DateTime @updatedAt
+}
+
+
+###################################################################
+# FILE: src/app/HomeClient.tsx
+###################################################################
+
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import Card from "@/components/Card";
+import Input from "@/components/Input";
+import Button from "@/components/Button";
+import Logo from "@/components/Logo";
+
+interface HomeClientProps {
+  isAdmin: boolean;
+}
+
+export default function HomeClient({ isAdmin }: HomeClientProps) {
+  const [url, setUrl] = useState("");
+  const [title, setTitle] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [shortLink, setShortLink] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  async function handleCreate(e: React.FormEvent) {
+    e.preventDefault();
+    setError("");
+    setShortLink("");
+    setLoading(true);
+
+    try {
+      const res = await fetch("/api/links", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ originalUrl: url, title }),
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        setError(data.error || "حدث خطأ ما");
+        setLoading(false);
+        return;
+      }
+
+      const base =
+        typeof window !== "undefined" ? window.location.origin : "";
+      setShortLink(`${base}/s/${data.link.code}`);
+      setUrl("");
+      setTitle("");
+    } catch {
+      setError("تعذر الاتصال بالخادم");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function handleCopy() {
+    navigator.clipboard.writeText(shortLink);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }
+
+  return (
+    <main className="min-h-screen bg-grid">
+      {/* Header */}
+      <header className="flex items-center justify-between px-6 sm:px-10 py-6 max-w-5xl mx-auto">
+        <Logo />
+        {isAdmin && (
+          <Link
+            href="/admin"
+            className="text-sm text-zinc-300 border border-line rounded-lg px-4 py-2 hover:border-crimson hover:text-white transition-colors"
+          >
+            لوحة التحكم
+          </Link>
+        )}
+      </header>
+
+      {/* Hero / Welcome */}
+      <section className="px-6 max-w-3xl mx-auto text-center pt-10 pb-12 animate-fadeUp">
+        <h1 className="text-3xl sm:text-5xl font-extrabold leading-tight mb-4">
+          اختصر روابطك <span className="text-gradient">بأمان وسرعة</span>
+        </h1>
+        <p className="text-muted text-base sm:text-lg max-w-xl mx-auto">
+          منصة عربية لاختصار الروابط بتصميم عصري، تتيح لك إنشاء روابط قصيرة
+          ومتابعة عدد النقرات بسهولة.
+        </p>
+      </section>
+
+      {/* Admin: create link form */}
+      {isAdmin && (
+        <section className="px-6 max-w-xl mx-auto mb-16 animate-fadeUp">
+          <Card>
+            <h2 className="text-lg font-bold text-zinc-50 mb-5 flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-crimson-glow animate-pulseGlow" />
+              إنشاء رابط مختصر جديد
+            </h2>
+
+            <form onSubmit={handleCreate} className="flex flex-col gap-4">
+              <Input
+                id="url"
+                type="text"
+                label="الرابط الأصلي"
+                placeholder="https://example.com/page"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                required
+              />
+              <Input
+                id="title"
+                type="text"
+                label="عنوان الرابط (اختياري)"
+                placeholder="مثال: رابط الموقع الرسمي"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+
+              {error && (
+                <p className="text-sm text-crimson-glow text-center bg-crimson-soft border border-crimson-dim rounded-lg py-2 px-3">
+                  {error}
+                </p>
+              )}
+
+              <Button type="submit" loading={loading} className="w-full">
+                إنشاء الرابط المختصر
+              </Button>
+            </form>
+
+            {shortLink && (
+              <div className="mt-5 pt-5 border-t border-line animate-fadeUp">
+                <p className="text-sm text-muted mb-2">الرابط المختصر الخاص بك:</p>
+                <div className="flex items-stretch gap-2">
+                  <input
+                    readOnly
+                    value={shortLink}
+                    dir="ltr"
+                    className="input-base rounded-xl px-4 py-3 text-sm flex-1 text-left text-crimson-glow font-medium"
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={handleCopy}
+                    className="shrink-0"
+                  >
+                    {copied ? "تم النسخ ✓" : "نسخ"}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </Card>
+        </section>
+      )}
+
+      {/* Public note when not admin */}
+      {!isAdmin && (
+        <section className="px-6 max-w-md mx-auto mb-16 text-center animate-fadeUp">
+          <Card className="text-sm text-muted">
+            افتح أي رابط مختصر تم مشاركته معك للوصول إلى المحتوى الأصلي بعد
+            إتمام المهام المطلوبة.
+          </Card>
+        </section>
+      )}
+
+      <footer className="text-center text-xs text-muted pb-10">
+        جميع الحقوق محفوظة © {new Date().getFullYear()}
+      </footer>
+    </main>
+  );
+}
+
+
+###################################################################
+# FILE: src/app/admin/AdminNav.tsx
+###################################################################
+
+"use client";
+
+import Link from "next/link";
+import { useRouter, usePathname } from "next/navigation";
+import Logo from "@/components/Logo";
+
+const NAV_ITEMS = [
+  { href: "/admin", label: "الرئيسية" },
+  { href: "/admin/links", label: "الروابط" },
+  { href: "/admin/stats", label: "الإحصائيات" },
+  { href: "/admin/settings", label: "الإعدادات" },
+];
+
+export default function AdminNav() {
+  const router = useRouter();
+  const pathname = usePathname();
+
+  async function handleLogout() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    router.push("/login");
+    router.refresh();
+  }
+
+  return (
+    <header className="border-b border-line bg-bg-panel/70 backdrop-blur sticky top-0 z-20">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
+        <Logo href="/admin" />
+
+        <nav className="hidden sm:flex items-center gap-1">
+          {NAV_ITEMS.map((item) => {
+            const active = pathname === item.href;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`text-sm rounded-lg px-3 py-2 transition-colors ${
+                  active
+                    ? "bg-crimson-soft text-crimson-glow border border-crimson-dim"
+                    : "text-zinc-300 hover:text-white"
+                }`}
+              >
+                {item.label}
+              </Link>
+            );
+          })}
+        </nav>
+
+        <button
+          onClick={handleLogout}
+          className="text-sm text-zinc-400 hover:text-crimson-glow transition-colors border border-line rounded-lg px-3 py-2"
+        >
+          تسجيل الخروج
+        </button>
+      </div>
+
+      {/* mobile nav */}
+      <nav className="sm:hidden flex items-center gap-1 px-4 pb-3 overflow-x-auto">
+        {NAV_ITEMS.map((item) => {
+          const active = pathname === item.href;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={`text-xs whitespace-nowrap rounded-lg px-3 py-2 transition-colors ${
+                active
+                  ? "bg-crimson-soft text-crimson-glow border border-crimson-dim"
+                  : "text-zinc-300 border border-line"
+              }`}
+            >
+              {item.label}
+            </Link>
+          );
+        })}
+      </nav>
+    </header>
+  );
+}
+
+
+###################################################################
+# FILE: src/app/admin/CreateLinkForm.tsx
+###################################################################
+
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import Input from "@/components/Input";
+import Button from "@/components/Button";
+
+export default function CreateLinkForm() {
+  const router = useRouter();
+  const [url, setUrl] = useState("");
+  const [title, setTitle] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [shortLink, setShortLink] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError("");
+    setShortLink("");
+    setLoading(true);
+
+    try {
+      const res = await fetch("/api/links", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ originalUrl: url, title }),
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        setError(data.error || "حدث خطأ ما");
+        setLoading(false);
+        return;
+      }
+
+      const base =
+        typeof window !== "undefined" ? window.location.origin : "";
+      setShortLink(`${base}/s/${data.link.code}`);
+      setUrl("");
+      setTitle("");
+      router.refresh();
+    } catch {
+      setError("تعذر الاتصال بالخادم");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function handleCopy() {
+    navigator.clipboard.writeText(shortLink);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }
+
+  return (
+    <div>
+      <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+        <Input
+          id="create-url"
+          type="text"
+          label="الرابط الأصلي"
+          placeholder="https://example.com/page"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          required
+        />
+        <Input
+          id="create-title"
+          type="text"
+          label="عنوان الرابط (اختياري)"
+          placeholder="مثال: رابط الموقع الرسمي"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+
+        {error && (
+          <p className="text-sm text-crimson-glow text-center bg-crimson-soft border border-crimson-dim rounded-lg py-2 px-3">
+            {error}
+          </p>
+        )}
+
+        <Button type="submit" loading={loading} className="w-full">
+          إنشاء الرابط المختصر
+        </Button>
+      </form>
+
+      {shortLink && (
+        <div className="mt-5 pt-5 border-t border-line animate-fadeUp">
+          <p className="text-sm text-muted mb-2">الرابط المختصر الخاص بك:</p>
+          <div className="flex items-stretch gap-2">
+            <input
+              readOnly
+              value={shortLink}
+              dir="ltr"
+              className="input-base rounded-xl px-4 py-3 text-sm flex-1 text-left text-crimson-glow font-medium"
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={handleCopy}
+              className="shrink-0"
+            >
+              {copied ? "تم النسخ ✓" : "نسخ"}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+
+###################################################################
+# FILE: src/app/admin/layout.tsx
+###################################################################
+
+import { isAllowedAdminIp } from "@/lib/ip";
+import { isAdminAuthenticated } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
+import { redirect } from "next/navigation";
+import Unauthorized from "@/components/Unauthorized";
+import AdminNav from "./AdminNav";
+
+export default async function AdminLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  // 1. IP allowlist check — wrong IP never even sees a login form.
+  if (!isAllowedAdminIp()) {
+    return <Unauthorized />;
+  }
+
+  // 2. Setup must exist before admin pages make sense.
+  const admin = await prisma.admin.findFirst();
+  if (!admin) {
+    redirect("/setup");
+  }
+
+  // 3. Must have a valid signed session — otherwise, go log in.
+  const authed = await isAdminAuthenticated();
+  if (!authed) {
+    redirect("/login");
+  }
+
+  return (
+    <div className="min-h-screen bg-grid">
+      <AdminNav />
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8">{children}</div>
+    </div>
+  );
+}
+
+
+###################################################################
+# FILE: src/app/admin/links/LinksTable.tsx
+###################################################################
+
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import Button from "@/components/Button";
+
+interface LinkRow {
+  id: string;
+  code: string;
+  originalUrl: string;
+  title: string | null;
+  createdAt: string;
+  clickCount: number;
+}
+
+export default function LinksTable({
+  initialLinks,
+}: {
+  initialLinks: LinkRow[];
+}) {
+  const router = useRouter();
+  const [links, setLinks] = useState(initialLinks);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+
+  function handleCopy(code: string) {
+    const base = typeof window !== "undefined" ? window.location.origin : "";
+    navigator.clipboard.writeText(`${base}/s/${code}`);
+    setCopiedCode(code);
+    setTimeout(() => setCopiedCode(null), 2000);
+  }
+
+  async function handleDelete(id: string) {
+    setDeletingId(id);
+    try {
+      const res = await fetch(`/api/links/${id}`, { method: "DELETE" });
+      if (res.ok) {
+        setLinks((prev) => prev.filter((l) => l.id !== id));
+        router.refresh();
+      }
+    } finally {
+      setDeletingId(null);
+      setConfirmId(null);
+    }
+  }
+
+  if (links.length === 0) {
+    return (
+      <p className="text-sm text-muted text-center py-12">
+        لم يتم إنشاء أي روابط بعد
+      </p>
+    );
+  }
+
+  return (
+    <div className="divide-y divide-line">
+      {links.map((link) => (
+        <div
+          key={link.id}
+          className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 px-5 py-4"
+        >
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium text-zinc-100 truncate">
+              {link.title || "بدون عنوان"}
+            </p>
+            <p
+              dir="ltr"
+              className="text-xs text-muted truncate text-left mt-0.5"
+            >
+              {link.originalUrl}
+            </p>
+            <button
+              onClick={() => handleCopy(link.code)}
+              dir="ltr"
+              className="text-xs text-crimson-glow text-left mt-1 hover:underline"
+            >
+              /s/{link.code} {copiedCode === link.code ? "· تم النسخ ✓" : ""}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="text-xs font-semibold text-crimson-glow bg-crimson-soft border border-crimson-dim rounded-full px-3 py-1 whitespace-nowrap">
+              {link.clickCount} نقرة
+            </span>
+
+            <Link href={`/admin/links/${link.id}`}>
+              <Button type="button" variant="ghost" className="!px-3 !py-2 text-xs">
+                تعديل
+              </Button>
+            </Link>
+
+            {confirmId === link.id ? (
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  variant="danger"
+                  loading={deletingId === link.id}
+                  onClick={() => handleDelete(link.id)}
+                  className="!px-3 !py-2 text-xs"
+                >
+                  تأكيد الحذف
+                </Button>
+                <button
+                  onClick={() => setConfirmId(null)}
+                  className="text-xs text-muted px-2"
+                >
+                  إلغاء
+                </button>
+              </div>
+            ) : (
+              <Button
+                type="button"
+                variant="danger"
+                onClick={() => setConfirmId(link.id)}
+                className="!px-3 !py-2 text-xs"
+              >
+                حذف
+              </Button>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+
+###################################################################
+# FILE: src/app/admin/links/[id]/EditLinkForm.tsx
+###################################################################
+
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import Input from "@/components/Input";
+import Button from "@/components/Button";
+
+interface EditLinkFormProps {
+  id: string;
+  code: string;
+  originalUrl: string;
+  title: string | null;
+  clickCount: number;
+}
+
+export default function EditLinkForm({
+  id,
+  code,
+  originalUrl,
+  title,
+  clickCount,
+}: EditLinkFormProps) {
+  const router = useRouter();
+  const [url, setUrl] = useState(originalUrl);
+  const [linkTitle, setLinkTitle] = useState(title || "");
+  const [loading, setLoading] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState(false);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError("");
+    setSuccess(false);
+    setLoading(true);
+
+    try {
+      const res = await fetch(`/api/links/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ originalUrl: url, title: linkTitle }),
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        setError(data.error || "حدث خطأ ما");
+        setLoading(false);
+        return;
+      }
+
+      setSuccess(true);
+      router.refresh();
+    } catch {
+      setError("تعذر الاتصال بالخادم");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleDelete() {
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/links/${id}`, { method: "DELETE" });
+      if (res.ok) {
+        router.push("/admin/links");
+        router.refresh();
+      }
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  const base = typeof window !== "undefined" ? window.location.origin : "";
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex items-center justify-between rounded-xl border border-line px-4 py-3">
+        <span dir="ltr" className="text-sm text-crimson-glow text-left">
+          {base}/s/{code}
+        </span>
+        <span className="text-xs font-semibold text-crimson-glow bg-crimson-soft border border-crimson-dim rounded-full px-3 py-1 whitespace-nowrap">
+          {clickCount} نقرة
+        </span>
+      </div>
+
+      <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+        <Input
+          id="edit-url"
+          type="text"
+          label="الرابط الأصلي"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          required
+        />
+        <Input
+          id="edit-title"
+          type="text"
+          label="عنوان الرابط (اختياري)"
+          value={linkTitle}
+          onChange={(e) => setLinkTitle(e.target.value)}
+        />
+
+        {error && (
+          <p className="text-sm text-crimson-glow text-center bg-crimson-soft border border-crimson-dim rounded-lg py-2 px-3">
+            {error}
+          </p>
+        )}
+        {success && (
+          <p className="text-sm text-emerald-400 text-center bg-emerald-950/40 border border-emerald-800 rounded-lg py-2 px-3">
+            تم حفظ التعديلات بنجاح
+          </p>
+        )}
+
+        <Button type="submit" loading={loading} className="w-full">
+          حفظ التعديلات
+        </Button>
+      </form>
+
+      <div className="pt-4 border-t border-line">
+        {confirmDelete ? (
+          <div className="flex items-center gap-3">
+            <Button
+              type="button"
+              variant="danger"
+              loading={deleting}
+              onClick={handleDelete}
+              className="flex-1"
+            >
+              تأكيد حذف الرابط نهائيًا
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setConfirmDelete(false)}
+              className="flex-1"
+            >
+              إلغاء
+            </Button>
+          </div>
+        ) : (
+          <Button
+            type="button"
+            variant="danger"
+            onClick={() => setConfirmDelete(true)}
+            className="w-full"
+          >
+            حذف هذا الرابط
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+
+###################################################################
+# FILE: src/app/admin/links/[id]/page.tsx
+###################################################################
+
+import { prisma } from "@/lib/prisma";
+import { notFound } from "next/navigation";
+import Card from "@/components/Card";
+import EditLinkForm from "./EditLinkForm";
+
+export default async function EditLinkPage({
+  params,
+}: {
+  params: { id: string };
+}) {
+  const link = await prisma.link.findUnique({
+    where: { id: params.id },
+    include: { _count: { select: { clicks: true } } },
+  });
+
+  if (!link) {
+    notFound();
+  }
+
+  return (
+    <div className="flex flex-col gap-6 animate-fadeUp max-w-xl">
+      <div>
+        <h1 className="text-2xl font-extrabold text-zinc-50 mb-1">
+          تعديل الرابط
+        </h1>
+        <p className="text-muted text-sm">
+          عدّل تفاصيل الرابط المختصر /s/{link.code}
+        </p>
+      </div>
+
+      <Card>
+        <EditLinkForm
+          id={link.id}
+          code={link.code}
+          originalUrl={link.originalUrl}
+          title={link.title}
+          clickCount={link._count.clicks}
+        />
+      </Card>
+    </div>
+  );
+}
+
+
+###################################################################
+# FILE: src/app/admin/links/page.tsx
+###################################################################
+
+import { prisma } from "@/lib/prisma";
+import Card from "@/components/Card";
+import LinksTable from "./LinksTable";
+
+export default async function AdminLinksPage() {
+  const links = await prisma.link.findMany({
+    orderBy: { createdAt: "desc" },
+    include: { _count: { select: { clicks: true } } },
+  });
+
+  const formatted = links.map((l) => ({
+    id: l.id,
+    code: l.code,
+    originalUrl: l.originalUrl,
+    title: l.title,
+    createdAt: l.createdAt.toISOString(),
+    clickCount: l._count.clicks,
+  }));
+
+  return (
+    <div className="flex flex-col gap-6 animate-fadeUp">
+      <div>
+        <h1 className="text-2xl font-extrabold text-zinc-50 mb-1">
+          إدارة الروابط
+        </h1>
+        <p className="text-muted text-sm">عرض وتعديل وحذف الروابط المختصرة</p>
+      </div>
+
+      <Card className="p-0 sm:p-0 overflow-hidden">
+        <LinksTable initialLinks={formatted} />
+      </Card>
+    </div>
+  );
+}
+
+
+###################################################################
+# FILE: src/app/admin/page.tsx
+###################################################################
+
+import { prisma } from "@/lib/prisma";
+import Card from "@/components/Card";
+import Link from "next/link";
+import CreateLinkForm from "./CreateLinkForm";
+
+export default async function AdminDashboardPage() {
+  const [linkCount, clickCount, recentLinks] = await Promise.all([
+    prisma.link.count(),
+    prisma.click.count(),
+    prisma.link.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 5,
+      include: { _count: { select: { clicks: true } } },
+    }),
+  ]);
+
+  return (
+    <div className="flex flex-col gap-8 animate-fadeUp">
+      <div>
+        <h1 className="text-2xl font-extrabold text-zinc-50 mb-1">
+          لوحة التحكم
+        </h1>
+        <p className="text-muted text-sm">نظرة عامة على نشاط روابطك</p>
+      </div>
+
+      {/* Stat cards */}
+      <div className="grid grid-cols-2 gap-4">
+        <Card className="text-center">
+          <p className="text-3xl font-extrabold text-crimson-glow mb-1">
+            {linkCount}
+          </p>
+          <p className="text-sm text-muted">عدد الروابط</p>
+        </Card>
+        <Card className="text-center">
+          <p className="text-3xl font-extrabold text-crimson-glow mb-1">
+            {clickCount}
+          </p>
+          <p className="text-sm text-muted">عدد النقرات</p>
+        </Card>
+      </div>
+
+      {/* Create link */}
+      <Card>
+        <h2 className="text-lg font-bold text-zinc-50 mb-5">
+          إنشاء رابط مختصر جديد
+        </h2>
+        <CreateLinkForm />
+      </Card>
+
+      {/* Recent links */}
+      <Card>
+        <div className="flex items-center justify-between mb-5">
+          <h2 className="text-lg font-bold text-zinc-50">أحدث الروابط</h2>
+          <Link
+            href="/admin/links"
+            className="text-sm text-crimson-glow hover:underline"
+          >
+            عرض الكل
+          </Link>
+        </div>
+
+        {recentLinks.length === 0 ? (
+          <p className="text-sm text-muted text-center py-6">
+            لم يتم إنشاء أي روابط بعد
+          </p>
+        ) : (
+          <div className="flex flex-col gap-3">
+            {recentLinks.map((link) => (
+              <div
+                key={link.id}
+                className="flex items-center justify-between gap-3 rounded-xl border border-line px-4 py-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-zinc-100 truncate">
+                    {link.title || link.originalUrl}
+                  </p>
+                  <p
+                    dir="ltr"
+                    className="text-xs text-muted truncate text-left"
+                  >
+                    /s/{link.code}
+                  </p>
+                </div>
+                <span className="shrink-0 text-xs font-semibold text-crimson-glow bg-crimson-soft border border-crimson-dim rounded-full px-3 py-1">
+                  {link._count.clicks} نقرة
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+
+###################################################################
+# FILE: src/app/admin/settings/SettingsForm.tsx
+###################################################################
+
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import Input from "@/components/Input";
+import Button from "@/components/Button";
+
+interface SettingsFormProps {
+  youtubeChannelUrl: string;
+  youtubeVideoUrl: string;
+  telegramUrl: string;
+}
+
+export default function SettingsForm({
+  youtubeChannelUrl,
+  youtubeVideoUrl,
+  telegramUrl,
+}: SettingsFormProps) {
+  const router = useRouter();
+  const [channelUrl, setChannelUrl] = useState(youtubeChannelUrl);
+  const [videoUrl, setVideoUrl] = useState(youtubeVideoUrl);
+  const [telegram, setTelegram] = useState(telegramUrl);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState(false);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError("");
+    setSuccess(false);
+    setLoading(true);
+
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          youtubeChannelUrl: channelUrl,
+          youtubeVideoUrl: videoUrl,
+          telegramUrl: telegram,
+        }),
+      });
+
+      if (!res.ok) {
+        const data = await res.json();
+        setError(data.error || "حدث خطأ ما");
+        setLoading(false);
+        return;
+      }
+
+      setSuccess(true);
+      router.refresh();
+    } catch {
+      setError("تعذر الاتصال بالخادم");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+      <Input
+        id="youtube-channel"
+        type="text"
+        label="رابط قناة يوتيوب (للاشتراك)"
+        placeholder="https://youtube.com/@channel"
+        value={channelUrl}
+        onChange={(e) => setChannelUrl(e.target.value)}
+      />
+      <Input
+        id="youtube-video"
+        type="text"
+        label="رابط فيديو يوتيوب (للإعجاب)"
+        placeholder="https://youtube.com/watch?v=..."
+        value={videoUrl}
+        onChange={(e) => setVideoUrl(e.target.value)}
+      />
+      <Input
+        id="telegram"
+        type="text"
+        label="رابط قناة تيليجرام (للانضمام)"
+        placeholder="https://t.me/channel"
+        value={telegram}
+        onChange={(e) => setTelegram(e.target.value)}
+      />
+
+      {error && (
+        <p className="text-sm text-crimson-glow text-center bg-crimson-soft border border-crimson-dim rounded-lg py-2 px-3">
+          {error}
+        </p>
+      )}
+      {success && (
+        <p className="text-sm text-emerald-400 text-center bg-emerald-950/40 border border-emerald-800 rounded-lg py-2 px-3">
+          تم حفظ الإعدادات بنجاح
+        </p>
+      )}
+
+      <Button type="submit" loading={loading} className="w-full mt-2">
+        حفظ الإعدادات
+      </Button>
+    </form>
+  );
+}
+
+
+###################################################################
+# FILE: src/app/admin/settings/page.tsx
+###################################################################
+
+import { prisma } from "@/lib/prisma";
+import Card from "@/components/Card";
+import SettingsForm from "./SettingsForm";
+
+export default async function SettingsPage() {
+  let settings = await prisma.settings.findFirst();
+  if (!settings) {
+    settings = await prisma.settings.create({ data: {} });
+  }
+
+  return (
+    <div className="flex flex-col gap-6 animate-fadeUp max-w-xl">
+      <div>
+        <h1 className="text-2xl font-extrabold text-zinc-50 mb-1">
+          الإعدادات
+        </h1>
+        <p className="text-muted text-sm">
+          تحكم في روابط المهام التي تظهر في صفحة الرابط المختصر
+        </p>
+      </div>
+
+      <Card>
+        <SettingsForm
+          youtubeChannelUrl={settings.youtubeChannelUrl}
+          youtubeVideoUrl={settings.youtubeVideoUrl}
+          telegramUrl={settings.telegramUrl}
+        />
+      </Card>
+    </div>
+  );
+}
+
+
+###################################################################
+# FILE: src/app/admin/stats/page.tsx
+###################################################################
+
+import { prisma } from "@/lib/prisma";
+import Card from "@/components/Card";
+
+export default async function StatsPage() {
+  const [links, totalClicks, totalLinks] = await Promise.all([
+    prisma.link.findMany({
+      orderBy: { createdAt: "desc" },
+      include: { _count: { select: { clicks: true } } },
+    }),
+    prisma.click.count(),
+    prisma.link.count(),
+  ]);
+
+  const sortedByClicks = [...links].sort(
+    (a, b) => b._count.clicks - a._count.clicks
+  );
+  const topLinks = sortedByClicks.slice(0, 5);
+  const maxClicks = topLinks[0]?._count.clicks || 1;
+
+  // Last 7 days click trend
+  const sevenDaysAgo = new Date();
+  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
+  sevenDaysAgo.setHours(0, 0, 0, 0);
+
+  const recentClicks = await prisma.click.findMany({
+    where: { createdAt: { gte: sevenDaysAgo } },
+    select: { createdAt: true },
+  });
+
+  const dayBuckets: { label: string; count: number }[] = [];
+  for (let i = 6; i >= 0; i--) {
+    const day = new Date();
+    day.setDate(day.getDate() - i);
+    day.setHours(0, 0, 0, 0);
+    const nextDay = new Date(day);
+    nextDay.setDate(day.getDate() + 1);
+
+    const count = recentClicks.filter(
+      (c) => c.createdAt >= day && c.createdAt < nextDay
+    ).length;
+
+    dayBuckets.push({
+      label: day.toLocaleDateString("ar-EG", { weekday: "short" }),
+      count,
+    });
+  }
+  const maxDayCount = Math.max(...dayBuckets.map((d) => d.count), 1);
+
+  return (
+    <div className="flex flex-col gap-6 animate-fadeUp">
+      <div>
+        <h1 className="text-2xl font-extrabold text-zinc-50 mb-1">
+          الإحصائيات
+        </h1>
+        <p className="text-muted text-sm">تتبع أداء روابطك ونقراتها</p>
+      </div>
+
+      <div className="grid grid-cols-2 gap-4">
+        <Card className="text-center">
+          <p className="text-3xl font-extrabold text-crimson-glow mb-1">
+            {totalLinks}
+          </p>
+          <p className="text-sm text-muted">عدد الروابط</p>
+        </Card>
+        <Card className="text-center">
+          <p className="text-3xl font-extrabold text-crimson-glow mb-1">
+            {totalClicks}
+          </p>
+          <p className="text-sm text-muted">إجمالي النقرات</p>
+        </Card>
+      </div>
+
+      {/* 7-day trend */}
+      <Card>
+        <h2 className="text-lg font-bold text-zinc-50 mb-6">
+          النقرات في آخر 7 أيام
+        </h2>
+        <div className="flex items-end justify-between gap-2 h-40">
+          {dayBuckets.map((day, i) => (
+            <div
+              key={i}
+              className="flex-1 flex flex-col items-center gap-2 h-full justify-end"
+            >
+              <span className="text-xs text-muted">{day.count}</span>
+              <div
+                className="w-full rounded-t-md bg-gradient-to-t from-crimson-dim to-crimson-glow shadow-glow transition-all duration-500"
+                style={{
+                  height: `${Math.max((day.count / maxDayCount) * 100, 4)}%`,
+                }}
+              />
+              <span className="text-xs text-muted">{day.label}</span>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      {/* Top links */}
+      <Card>
+        <h2 className="text-lg font-bold text-zinc-50 mb-5">
+          الروابط الأكثر نقرًا
+        </h2>
+
+        {topLinks.length === 0 ? (
+          <p className="text-sm text-muted text-center py-6">
+            لا توجد بيانات بعد
+          </p>
+        ) : (
+          <div className="flex flex-col gap-4">
+            {topLinks.map((link) => (
+              <div key={link.id}>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-sm text-zinc-200 truncate">
+                    {link.title || `/s/${link.code}`}
+                  </span>
+                  <span className="text-xs font-semibold text-crimson-glow shrink-0">
+                    {link._count.clicks} نقرة
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-bg-panel overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-l from-crimson-glow to-crimson-dim transition-all duration-700"
+                    style={{
+                      width: `${(link._count.clicks / maxClicks) * 100}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+
+###################################################################
+# FILE: src/app/api/auth/login/route.ts
+###################################################################
+
+import { NextRequest, NextResponse } from "next/server";
+import bcrypt from "bcryptjs";
+import { prisma } from "@/lib/prisma";
+import { createAdminSession } from "@/lib/session";
+import { isAllowedAdminIp } from "@/lib/ip";
+
+export async function POST(req: NextRequest) {
+  if (!isAllowedAdminIp()) {
+    return NextResponse.json(
+      { error: "غير مصرح لك بالدخول" },
+      { status: 403 }
+    );
+  }
+
+  const body = await req.json().catch(() => null);
+  const password = body?.password as string | undefined;
+
+  if (!password) {
+    return NextResponse.json(
+      { error: "يرجى إدخال كلمة المرور" },
+      { status: 400 }
+    );
+  }
+
+  const admin = await prisma.admin.findFirst();
+  if (!admin) {
+    return NextResponse.json(
+      { error: "لم يتم إنشاء حساب المشرف بعد" },
+      { status: 400 }
+    );
+  }
+
+  const valid = await bcrypt.compare(password, admin.passwordHash);
+  if (!valid) {
+    return NextResponse.json(
+      { error: "كلمة المرور غير صحيحة" },
+      { status: 401 }
+    );
+  }
+
+  await createAdminSession();
+
+  return NextResponse.json({ success: true });
+}
+
+
+###################################################################
+# FILE: src/app/api/auth/logout/route.ts
+###################################################################
+
+import { NextResponse } from "next/server";
+import { destroyAdminSession } from "@/lib/session";
+
+export async function POST() {
+  destroyAdminSession();
+  return NextResponse.json({ success: true });
+}
+
+
+###################################################################
+# FILE: src/app/api/auth/setup/route.ts
+###################################################################
+
+import { NextRequest, NextResponse } from "next/server";
+import bcrypt from "bcryptjs";
+import { prisma } from "@/lib/prisma";
+import { createAdminSession } from "@/lib/session";
+import { isAllowedAdminIp } from "@/lib/ip";
+
+// GET: tells the client whether setup has already been completed
+export async function GET() {
+  const existing = await prisma.admin.findFirst();
+  return NextResponse.json({ setupComplete: Boolean(existing) });
+}
+
+// POST: creates the admin password. Only works once — if an admin
+// record already exists, this always fails, so the setup page can
+// never be used to overwrite the password later.
+export async function POST(req: NextRequest) {
+  if (!isAllowedAdminIp()) {
+    return NextResponse.json(
+      { error: "غير مصرح لك بالدخول" },
+      { status: 403 }
+    );
+  }
+
+  const existing = await prisma.admin.findFirst();
+  if (existing) {
+    return NextResponse.json(
+      { error: "تم إنشاء كلمة المرور مسبقًا" },
+      { status: 400 }
+    );
+  }
+
+  const body = await req.json().catch(() => null);
+  const password = body?.password as string | undefined;
+  const confirmPassword = body?.confirmPassword as string | undefined;
+
+  if (!password || password.length < 8) {
+    return NextResponse.json(
+      { error: "يجب أن تتكون كلمة المرور من 8 أحرف على الأقل" },
+      { status: 400 }
+    );
+  }
+
+  if (password !== confirmPassword) {
+    return NextResponse.json(
+      { error: "كلمتا المرور غير متطابقتين" },
+      { status: 400 }
+    );
+  }
+
+  const passwordHash = await bcrypt.hash(password, 12);
+
+  await prisma.admin.create({ data: { passwordHash } });
+
+  // Also create the default settings row if it doesn't exist yet
+  const settings = await prisma.settings.findFirst();
+  if (!settings) {
+    await prisma.settings.create({ data: {} });
+  }
+
+  await createAdminSession();
+
+  return NextResponse.json({ success: true });
+}
+
+
+###################################################################
+# FILE: src/app/api/clicks/[code]/route.ts
+###################################################################
+
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { getClientIp } from "@/lib/ip";
+
+// Public — called when the visitor clicks "الانتقال إلى الرابط" after
+// completing the tasks. Logs a Click row and returns where to send them.
+export async function POST(
+  req: NextRequest,
+  { params }: { params: { code: string } }
+) {
+  const link = await prisma.link.findUnique({ where: { code: params.code } });
+
+  if (!link) {
+    return NextResponse.json({ error: "الرابط غير موجود" }, { status: 404 });
+  }
+
+  const ip = getClientIp();
+  const userAgent = req.headers.get("user-agent") || null;
+
+  await prisma.click.create({
+    data: { linkId: link.id, ip, userAgent },
+  });
+
+  return NextResponse.json({ url: link.originalUrl });
+}
+
+
+###################################################################
+# FILE: src/app/api/links/[id]/route.ts
+###################################################################
+
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { requireAdmin } from "@/lib/guard";
+
+export async function GET(
+  _req: NextRequest,
+  { params }: { params: { id: string } }
+) {
+  const guard = await requireAdmin();
+  if (guard) return guard;
+
+  const link = await prisma.link.findUnique({
+    where: { id: params.id },
+    include: { _count: { select: { clicks: true } } },
+  });
+
+  if (!link) {
+    return NextResponse.json({ error: "الرابط غير موجود" }, { status: 404 });
+  }
+
+  return NextResponse.json({
+    link: {
+      id: link.id,
+      code: link.code,
+      originalUrl: link.originalUrl,
+      title: link.title,
+      createdAt: link.createdAt,
+      clickCount: link._count.clicks,
+    },
+  });
+}
+
+export async function PATCH(
+  req: NextRequest,
+  { params }: { params: { id: string } }
+) {
+  const guard = await requireAdmin();
+  if (guard) return guard;
+
+  const body = await req.json().catch(() => null);
+  const originalUrl = body?.originalUrl as string | undefined;
+  const title = (body?.title as string | undefined)?.trim() || null;
+
+  const existing = await prisma.link.findUnique({ where: { id: params.id } });
+  if (!existing) {
+    return NextResponse.json({ error: "الرابط غير موجود" }, { status: 404 });
+  }
+
+  let normalizedUrl = existing.originalUrl;
+  if (originalUrl && originalUrl.trim()) {
+    normalizedUrl = originalUrl.trim();
+    if (!/^https?:\/\//i.test(normalizedUrl)) {
+      normalizedUrl = `https://${normalizedUrl}`;
+    }
+    try {
+      // eslint-disable-next-line no-new
+      new URL(normalizedUrl);
+    } catch {
+      return NextResponse.json({ error: "الرابط غير صالح" }, { status: 400 });
+    }
+  }
+
+  const updated = await prisma.link.update({
+    where: { id: params.id },
+    data: { originalUrl: normalizedUrl, title },
+  });
+
+  return NextResponse.json({ link: updated });
+}
+
+export async function DELETE(
+  _req: NextRequest,
+  { params }: { params: { id: string } }
+) {
+  const guard = await requireAdmin();
+  if (guard) return guard;
+
+  const existing = await prisma.link.findUnique({ where: { id: params.id } });
+  if (!existing) {
+    return NextResponse.json({ error: "الرابط غير موجود" }, { status: 404 });
+  }
+
+  await prisma.link.delete({ where: { id: params.id } });
+
+  return NextResponse.json({ success: true });
+}
+
+
+###################################################################
+# FILE: src/app/api/links/route.ts
+###################################################################
+
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { requireAdmin } from "@/lib/guard";
+import { generateUniqueCode } from "@/lib/codes";
+
+// GET: list all links with click counts (admin only)
+export async function GET() {
+  const guard = await requireAdmin();
+  if (guard) return guard;
+
+  const links = await prisma.link.findMany({
+    orderBy: { createdAt: "desc" },
+    include: { _count: { select: { clicks: true } } },
+  });
+
+  return NextResponse.json({
+    links: links.map((l) => ({
+      id: l.id,
+      code: l.code,
+      originalUrl: l.originalUrl,
+      title: l.title,
+      createdAt: l.createdAt,
+      clickCount: l._count.clicks,
+    })),
+  });
+}
+
+// POST: create a new short link (admin only)
+export async function POST(req: NextRequest) {
+  const guard = await requireAdmin();
+  if (guard) return guard;
+
+  const body = await req.json().catch(() => null);
+  const originalUrl = body?.originalUrl as string | undefined;
+  const title = (body?.title as string | undefined)?.trim() || null;
+
+  if (!originalUrl || !originalUrl.trim()) {
+    return NextResponse.json(
+      { error: "يرجى إدخال الرابط الأصلي" },
+      { status: 400 }
+    );
+  }
+
+  let normalizedUrl = originalUrl.trim();
+  if (!/^https?:\/\//i.test(normalizedUrl)) {
+    normalizedUrl = `https://${normalizedUrl}`;
+  }
+
+  try {
+    // eslint-disable-next-line no-new
+    new URL(normalizedUrl);
+  } catch {
+    return NextResponse.json({ error: "الرابط غير صالح" }, { status: 400 });
+  }
+
+  const code = await generateUniqueCode();
+
+  const link = await prisma.link.create({
+    data: { code, originalUrl: normalizedUrl, title },
+  });
+
+  return NextResponse.json({ link }, { status: 201 });
+}
+
+
+###################################################################
+# FILE: src/app/api/redirect/[code]/route.ts
+###################################################################
+
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+
+// Public — anyone with a short code can look up the link's title/target.
+// This is what powers the "/s/[code]" page before the user finishes tasks.
+export async function GET(
+  _req: NextRequest,
+  { params }: { params: { code: string } }
+) {
+  const link = await prisma.link.findUnique({ where: { code: params.code } });
+
+  if (!link) {
+    return NextResponse.json({ error: "الرابط غير موجود" }, { status: 404 });
+  }
+
+  return NextResponse.json({
+    link: { code: link.code, title: link.title },
+  });
+}
+
+
+###################################################################
+# FILE: src/app/api/settings/route.ts
+###################################################################
+
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { requireAdmin } from "@/lib/guard";
+
+// GET: public — the short-link page needs these URLs to render tasks
+export async function GET() {
+  let settings = await prisma.settings.findFirst();
+  if (!settings) {
+    settings = await prisma.settings.create({ data: {} });
+  }
+  return NextResponse.json({ settings });
+}
+
+// PATCH: admin only — update the social task links
+export async function PATCH(req: NextRequest) {
+  const guard = await requireAdmin();
+  if (guard) return guard;
+
+  const body = await req.json().catch(() => null);
+  const { youtubeChannelUrl, youtubeVideoUrl, telegramUrl } = body ?? {};
+
+  let settings = await prisma.settings.findFirst();
+  if (!settings) {
+    settings = await prisma.settings.create({ data: {} });
+  }
+
+  const updated = await prisma.settings.update({
+    where: { id: settings.id },
+    data: {
+      youtubeChannelUrl: youtubeChannelUrl ?? settings.youtubeChannelUrl,
+      youtubeVideoUrl: youtubeVideoUrl ?? settings.youtubeVideoUrl,
+      telegramUrl: telegramUrl ?? settings.telegramUrl,
+    },
+  });
+
+  return NextResponse.json({ settings: updated });
+}
+
+
+###################################################################
+# FILE: src/app/globals.css
+###################################################################
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+* {
+  scrollbar-color: #3a0b10 #0e0e10;
+}
+
+html,
+body {
+  background-color: #070708;
+}
+
+body {
+  background-image:
+    radial-gradient(ellipse 80% 50% at 50% -10%, rgba(227, 18, 42, 0.15), transparent),
+    radial-gradient(ellipse 60% 40% at 100% 100%, rgba(227, 18, 42, 0.08), transparent);
+  background-attachment: fixed;
+  min-height: 100vh;
+}
+
+/* Respect reduced-motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Visible keyboard focus everywhere */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #ff1f3d;
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.bg-grid {
+  background-image:
+    linear-gradient(rgba(227, 18, 42, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(227, 18, 42, 0.06) 1px, transparent 1px);
+  background-size: 36px 36px;
+}
+
+.text-gradient {
+  background: linear-gradient(90deg, #ff1f3d, #e3122a 60%, #8c0f1f);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.card-surface {
+  background: linear-gradient(180deg, rgba(18, 18, 20, 0.9), rgba(14, 14, 16, 0.9));
+  border: 1px solid #1f1f22;
+}
+
+.btn-primary {
+  position: relative;
+  background: linear-gradient(135deg, #e3122a, #8c0f1f);
+  color: #fff;
+  transition: transform 0.15s ease, box-shadow 0.25s ease, filter 0.2s ease;
+}
+
+.btn-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 0 30px rgba(227, 18, 42, 0.45);
+  filter: brightness(1.08);
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: translateY(0px) scale(0.98);
+}
+
+.btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  filter: grayscale(0.3);
+}
+
+.input-base {
+  background: #0c0c0e;
+  border: 1px solid #1f1f22;
+  color: #f4f4f5;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.input-base:focus {
+  border-color: #e3122a;
+  box-shadow: 0 0 0 3px rgba(227, 18, 42, 0.18);
+  outline: none;
+}
+
+.task-check {
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+}
+
+
+###################################################################
+# FILE: src/app/layout.tsx
+###################################################################
+
+import type { Metadata, Viewport } from "next";
+import { Cairo } from "next/font/google";
+import "./globals.css";
+
+const cairo = Cairo({
+  subsets: ["arabic", "latin"],
+  variable: "--font-cairo",
+  weight: ["400", "500", "600", "700", "800"],
+  display: "swap",
+});
+
+export const metadata: Metadata = {
+  title: "مختصر الروابط",
+  description: "اختصر روابطك بسهولة وأمان",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  themeColor: "#070708",
+};
+
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <html lang="ar" dir="rtl" className={cairo.variable}>
+      <body className="font-sans bg-bg text-zinc-100 antialiased min-h-screen">
+        {children}
+      </body>
+    </html>
+  );
+}
+
+
+###################################################################
+# FILE: src/app/login/LoginClient.tsx
+###################################################################
+
+"use client";
+
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
+import Card from "@/components/Card";
+import Input from "@/components/Input";
+import Button from "@/components/Button";
+import Logo from "@/components/Logo";
+
+export default function LoginClient() {
+  const router = useRouter();
+  const [checking, setChecking] = useState(true);
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  // If setup hasn't happened yet, send to /setup instead.
+  useEffect(() => {
+    fetch("/api/auth/setup")
+      .then((res) => res.json())
+      .then((data) => {
+        if (!data.setupComplete) {
+          router.replace("/setup");
+        } else {
+          setChecking(false);
+        }
+      })
+      .catch(() => setChecking(false));
+  }, [router]);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError("");
+    setLoading(true);
+
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        setError(data.error || "حدث خطأ ما");
+        setLoading(false);
+        return;
+      }
+
+      router.push("/admin");
+      router.refresh();
+    } catch {
+      setError("تعذر الاتصال بالخادم");
+      setLoading(false);
+    }
+  }
+
+  if (checking) {
+    return (
+      <main className="min-h-screen flex items-center justify-center bg-grid">
+        <div className="h-8 w-8 rounded-full border-2 border-crimson/30 border-t-crimson animate-spinSlow" />
+      </main>
+    );
+  }
+
+  return (
+    <main className="min-h-screen flex items-center justify-center px-4 py-12 bg-grid">
+      <div className="w-full max-w-md animate-fadeUp">
+        <div className="flex justify-center mb-8">
+          <Logo />
+        </div>
+
+        <Card>
+          <div className="text-center mb-6">
+            <h1 className="text-2xl font-extrabold text-zinc-50 mb-2">
+              تسجيل دخول المشرف
+            </h1>
+            <p className="text-muted text-sm">
+              أدخل كلمة المرور للوصول إلى لوحة التحكم
+            </p>
+          </div>
+
+          <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+            <Input
+              id="password"
+              type="password"
+              label="كلمة المرور"
+              placeholder="••••••••"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+              autoFocus
+              required
+            />
+
+            {error && (
+              <p className="text-sm text-crimson-glow text-center bg-crimson-soft border border-crimson-dim rounded-lg py-2 px-3">
+                {error}
+              </p>
+            )}
+
+            <Button type="submit" loading={loading} className="w-full mt-2">
+              تسجيل الدخول
+            </Button>
+          </form>
+        </Card>
+      </div>
+    </main>
+  );
+}
+
+
+###################################################################
+# FILE: src/app/login/page.tsx
+###################################################################
+
+import { isAllowedAdminIp } from "@/lib/ip";
+import Unauthorized from "@/components/Unauthorized";
+import LoginClient from "./LoginClient";
+
+export default function LoginPage() {
+  // Only the allowed admin IP can even see the login form — anyone else
+  // gets the same "غير مصرح لك بالدخول" screen as the rest of /admin.
+  if (!isAllowedAdminIp()) {
+    return <Unauthorized />;
+  }
+
+  return <LoginClient />;
+}
+
+
+###################################################################
+# FILE: src/app/not-found.tsx
+###################################################################
+
+import Link from "next/link";
+import Card from "@/components/Card";
+
+export default function NotFound() {
+  return (
+    <main className="min-h-screen flex items-center justify-center px-4 bg-grid">
+      <Card className="max-w-md w-full text-center animate-fadeUp">
+        <h1 className="text-2xl font-extrabold text-zinc-50 mb-2">
+          الصفحة غير موجودة
+        </h1>
+        <p className="text-muted text-sm mb-6">
+          الصفحة التي تحاول الوصول إليها غير متوفرة.
+        </p>
+        <Link
+          href="/"
+          className="inline-block text-sm text-crimson-glow hover:underline"
+        >
+          العودة إلى الصفحة الرئيسية
+        </Link>
+      </Card>
+    </main>
+  );
+}
+
+
+###################################################################
+# FILE: src/app/page.tsx
+###################################################################
+
+import { prisma } from "@/lib/prisma";
+import { isAdminAuthenticated } from "@/lib/session";
+import { isAllowedAdminIp } from "@/lib/ip";
+import { redirect } from "next/navigation";
+import HomeClient from "./HomeClient";
+
+export default async function HomePage() {
+  const admin = await prisma.admin.findFirst();
+  if (!admin) {
+    redirect("/setup");
+  }
+
+  const allowedIp = isAllowedAdminIp();
+  const authed = allowedIp ? await isAdminAuthenticated() : false;
+  const isAdmin = allowedIp && authed;
+
+  return <HomeClient isAdmin={isAdmin} />;
+}
+
+
+###################################################################
+# FILE: src/app/s/[code]/ShortLinkClient.tsx
+###################################################################
+
+"use client";
+
+import { useState } from "react";
+import Card from "@/components/Card";
+import Button from "@/components/Button";
+import Logo from "@/components/Logo";
+
+interface ShortLinkClientProps {
+  code: string;
+  title: string | null;
+  youtubeChannelUrl: string;
+  youtubeVideoUrl: string;
+  telegramUrl: string;
+}
+
+interface Task {
+  id: string;
+  label: string;
+  url: string;
+  icon: React.ReactNode;
+}
+
+const YoutubeIcon = (
+  <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5">
+    <path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.6 31.6 0 0 0 0 12a31.6 31.6 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.6 31.6 0 0 0 24 12a31.6 31.6 0 0 0-.5-5.8ZM9.6 15.6V8.4l6.3 3.6Z" />
+  </svg>
+);
+
+const TelegramIcon = (
+  <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5">
+    <path d="M21.9 4.3 18.4 20a.9.9 0 0 1-1.4.5l-4.9-3.6-2.4 2.3a.6.6 0 0 1-1-.4l.6-4.8 9-8.1c.3-.3 0-.5-.4-.3l-11 6.9-4.7-1.5c-1-.3-1-1 0-1.4l17-6.4c.8-.3 1.6.2 1.7 1.1Z" />
+  </svg>
+);
+
+export default function ShortLinkClient({
+  code,
+  title,
+  youtubeChannelUrl,
+  youtubeVideoUrl,
+  telegramUrl,
+}: ShortLinkClientProps) {
+  const tasks: Task[] = [
+    {
+      id: "subscribe",
+      label: "الاشتراك في قناة يوتيوب",
+      url: youtubeChannelUrl || "#",
+      icon: YoutubeIcon,
+    },
+    {
+      id: "like",
+      label: "الإعجاب بفيديو يوتيوب",
+      url: youtubeVideoUrl || "#",
+      icon: YoutubeIcon,
+    },
+    {
+      id: "telegram",
+      label: "الانضمام إلى قناة تيليجرام",
+      url: telegramUrl || "#",
+      icon: TelegramIcon,
+    },
+  ];
+
+  const [completed, setCompleted] = useState<Record<string, boolean>>({});
+  const [redirecting, setRedirecting] = useState(false);
+  const [error, setError] = useState("");
+
+  const allDone = tasks.every((t) => completed[t.id]);
+
+  function handleTaskClick(task: Task) {
+    if (task.url && task.url !== "#") {
+      window.open(task.url, "_blank", "noopener,noreferrer");
+    }
+    setCompleted((prev) => ({ ...prev, [task.id]: true }));
+  }
+
+  async function handleGo() {
+    setError("");
+    setRedirecting(true);
+    try {
+      const res = await fetch(`/api/clicks/${code}`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "حدث خطأ ما");
+        setRedirecting(false);
+        return;
+      }
+      window.location.href = data.url;
+    } catch {
+      setError("تعذر الاتصال بالخادم");
+      setRedirecting(false);
+    }
+  }
+
+  return (
+    <main className="min-h-screen flex flex-col items-center px-4 py-10 bg-grid">
+      <div className="mb-8">
+        <Logo />
+      </div>
+
+      <div className="w-full max-w-lg animate-fadeUp">
+        <Card>
+          <div className="text-center mb-6">
+            <h1 className="text-xl font-extrabold text-zinc-50 mb-2">
+              {title || "أكمل المهام للوصول إلى الرابط"}
+            </h1>
+            <p className="text-muted text-sm">
+              يرجى إتمام المهام التالية لتفعيل زر الانتقال إلى الرابط
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-3 mb-6">
+            {tasks.map((task, idx) => {
+              const done = Boolean(completed[task.id]);
+              return (
+                <button
+                  key={task.id}
+                  onClick={() => handleTaskClick(task)}
+                  className={`task-check w-full flex items-center justify-between gap-3 rounded-xl border px-4 py-4 text-right ${
+                    done
+                      ? "border-crimson-dim bg-crimson-soft"
+                      : "border-line bg-bg-card hover:border-crimson/50"
+                  }`}
+                  style={{ animationDelay: `${idx * 60}ms` }}
+                >
+                  <span className="flex items-center gap-3">
+                    <span
+                      className={`flex h-9 w-9 items-center justify-center rounded-lg ${
+                        done
+                          ? "bg-crimson text-white"
+                          : "bg-bg-panel text-crimson-glow"
+                      }`}
+                    >
+                      {task.icon}
+                    </span>
+                    <span className="text-sm font-medium text-zinc-100">
+                      {task.label}
+                    </span>
+                  </span>
+
+                  <span
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 ${
+                      done
+                        ? "border-crimson bg-crimson"
+                        : "border-line"
+                    }`}
+                  >
+                    {done && (
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="white"
+                        strokeWidth={3}
+                        className="h-3.5 w-3.5"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          d="M5 13l4 4L19 7"
+                        />
+                      </svg>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {error && (
+            <p className="text-sm text-crimson-glow text-center bg-crimson-soft border border-crimson-dim rounded-lg py-2 px-3 mb-4">
+              {error}
+            </p>
+          )}
+
+          <Button
+            onClick={handleGo}
+            disabled={!allDone}
+            loading={redirecting}
+            className="w-full"
+          >
+            الانتقال إلى الرابط
+          </Button>
+
+          {!allDone && (
+            <p className="text-center text-xs text-muted mt-3">
+              أكمل جميع المهام أعلاه لتفعيل الزر
+            </p>
+          )}
+        </Card>
+      </div>
+    </main>
+  );
+}
+
+
+###################################################################
+# FILE: src/app/s/[code]/not-found.tsx
+###################################################################
+
+import Link from "next/link";
+import Card from "@/components/Card";
+
+export default function NotFound() {
+  return (
+    <main className="min-h-screen flex items-center justify-center px-4 bg-grid">
+      <Card className="max-w-md w-full text-center animate-fadeUp">
+        <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-crimson-soft border border-crimson-dim">
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            className="h-8 w-8 text-crimson-glow"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            strokeWidth={2}
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M9.172 16.172a4 4 0 015.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
+            />
+          </svg>
+        </div>
+        <h1 className="text-2xl font-extrabold text-zinc-50 mb-2">
+          الرابط غير موجود
+        </h1>
+        <p className="text-muted text-sm mb-6">
+          هذا الرابط المختصر غير صحيح أو تم حذفه من قبل المشرف.
+        </p>
+        <Link
+          href="/"
+          className="inline-block text-sm text-crimson-glow hover:underline"
+        >
+          العودة إلى الصفحة الرئيسية
+        </Link>
+      </Card>
+    </main>
+  );
+}
+
+
+###################################################################
+# FILE: src/app/s/[code]/page.tsx
+###################################################################
+
+import { prisma } from "@/lib/prisma";
+import { notFound } from "next/navigation";
+import ShortLinkClient from "./ShortLinkClient";
+
+export default async function ShortLinkPage({
+  params,
+}: {
+  params: { code: string };
+}) {
+  const link = await prisma.link.findUnique({ where: { code: params.code } });
+
+  if (!link) {
+    notFound();
+  }
+
+  let settings = await prisma.settings.findFirst();
+  if (!settings) {
+    settings = await prisma.settings.create({ data: {} });
+  }
+
+  return (
+    <ShortLinkClient
+      code={params.code}
+      title={link.title}
+      youtubeChannelUrl={settings.youtubeChannelUrl}
+      youtubeVideoUrl={settings.youtubeVideoUrl}
+      telegramUrl={settings.telegramUrl}
+    />
+  );
+}
+
+
+###################################################################
+# FILE: src/app/setup/SetupClient.tsx
+###################################################################
+
+"use client";
+
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
+import Card from "@/components/Card";
+import Input from "@/components/Input";
+import Button from "@/components/Button";
+import Logo from "@/components/Logo";
+
+export default function SetupClient() {
+  const [checking, setChecking] = useState(true);
+  const router = useRouter();
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  // If setup was already completed (e.g. someone navigates back to this
+  // URL directly), bounce to the login page instead of allowing re-setup.
+  useEffect(() => {
+    fetch("/api/auth/setup")
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.setupComplete) {
+          router.replace("/login");
+        } else {
+          setChecking(false);
+        }
+      })
+      .catch(() => setChecking(false));
+  }, [router]);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError("");
+    setLoading(true);
+
+    try {
+      const res = await fetch("/api/auth/setup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password, confirmPassword }),
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        setError(data.error || "حدث خطأ ما");
+        setLoading(false);
+        return;
+      }
+
+      router.push("/admin");
+      router.refresh();
+    } catch {
+      setError("تعذر الاتصال بالخادم");
+      setLoading(false);
+    }
+  }
+
+  if (checking) {
+    return (
+      <main className="min-h-screen flex items-center justify-center bg-grid">
+        <div className="h-8 w-8 rounded-full border-2 border-crimson/30 border-t-crimson animate-spinSlow" />
+      </main>
+    );
+  }
+
+  return (
+    <main className="min-h-screen flex items-center justify-center px-4 py-12 bg-grid">
+      <div className="w-full max-w-md animate-fadeUp">
+        <div className="flex justify-center mb-8">
+          <Logo />
+        </div>
+
+        <Card>
+          <div className="text-center mb-6">
+            <h1 className="text-2xl font-extrabold text-zinc-50 mb-2">
+              إعداد حساب المشرف
+            </h1>
+            <p className="text-muted text-sm">
+              هذه هي المرة الأولى لتشغيل الموقع. قم بإنشاء كلمة مرور المشرف
+              للمتابعة. لن تظهر هذه الصفحة مرة أخرى بعد الإنشاء.
+            </p>
+          </div>
+
+          <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+            <Input
+              id="password"
+              type="password"
+              label="كلمة مرور المشرف"
+              placeholder="8 أحرف على الأقل"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="new-password"
+              minLength={8}
+              required
+            />
+            <Input
+              id="confirmPassword"
+              type="password"
+              label="تأكيد كلمة المرور"
+              placeholder="أعد كتابة كلمة المرور"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              autoComplete="new-password"
+              minLength={8}
+              required
+            />
+
+            {error && (
+              <p className="text-sm text-crimson-glow text-center bg-crimson-soft border border-crimson-dim rounded-lg py-2 px-3">
+                {error}
+              </p>
+            )}
+
+            <Button type="submit" loading={loading} className="w-full mt-2">
+              إنشاء الحساب والمتابعة
+            </Button>
+          </form>
+        </Card>
+
+        <p className="text-center text-xs text-muted mt-6">
+          سيتم حفظ كلمة المرور بشكل مشفر وآمن في قاعدة البيانات
+        </p>
+      </div>
+    </main>
+  );
+}
+
+
+###################################################################
+# FILE: src/app/setup/page.tsx
+###################################################################
+
+import { isAllowedAdminIp } from "@/lib/ip";
+import Unauthorized from "@/components/Unauthorized";
+import SetupClient from "./SetupClient";
+
+export default function SetupPage() {
+  // Only the allowed admin IP may even view the setup form, since
+  // completing it creates the one admin account for the whole site.
+  if (!isAllowedAdminIp()) {
+    return <Unauthorized />;
+  }
+
+  return <SetupClient />;
+}
+
+
+###################################################################
+# FILE: src/components/Button.tsx
+###################################################################
+
+"use client";
+
+import { ButtonHTMLAttributes, ReactNode } from "react";
+
+interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  children: ReactNode;
+  variant?: "primary" | "ghost" | "danger";
+  loading?: boolean;
+}
+
+export default function Button({
+  children,
+  variant = "primary",
+  loading = false,
+  className = "",
+  disabled,
+  ...props
+}: ButtonProps) {
+  const base =
+    "inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 font-semibold text-sm transition-all select-none";
+
+  const variants: Record<string, string> = {
+    primary: "btn-primary",
+    ghost:
+      "bg-transparent border border-line text-zinc-200 hover:border-crimson hover:text-white",
+    danger:
+      "bg-transparent border border-crimson-dim text-crimson-glow hover:bg-crimson-soft",
+  };
+
+  return (
+    <button
+      className={`${base} ${variants[variant]} ${className}`}
+      disabled={disabled || loading}
+      {...props}
+    >
+      {loading && (
+        <span className="h-4 w-4 rounded-full border-2 border-white/30 border-t-white animate-spinSlow" />
+      )}
+      {children}
+    </button>
+  );
+}
+
+
+###################################################################
+# FILE: src/components/Card.tsx
+###################################################################
+
+import { HTMLAttributes, ReactNode } from "react";
+
+interface CardProps extends HTMLAttributes<HTMLDivElement> {
+  children: ReactNode;
+}
+
+export default function Card({ children, className = "", ...props }: CardProps) {
+  return (
+    <div
+      className={`card-surface rounded-2xl shadow-glow p-6 sm:p-8 ${className}`}
+      {...props}
+    >
+      {children}
+    </div>
+  );
+}
+
+
+###################################################################
+# FILE: src/components/Input.tsx
+###################################################################
+
+import { InputHTMLAttributes, forwardRef } from "react";
+
+interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
+  label?: string;
+  error?: string;
+}
+
+const Input = forwardRef<HTMLInputElement, InputProps>(
+  ({ label, error, className = "", id, ...props }, ref) => {
+    return (
+      <div className="flex flex-col gap-2 w-full text-right">
+        {label && (
+          <label htmlFor={id} className="text-sm text-zinc-300 font-medium">
+            {label}
+          </label>
+        )}
+        <input
+          ref={ref}
+          id={id}
+          className={`input-base rounded-xl px-4 py-3 text-sm w-full placeholder:text-muted ${className}`}
+          {...props}
+        />
+        {error && <p className="text-xs text-crimson-glow">{error}</p>}
+      </div>
+    );
+  }
+);
+
+Input.displayName = "Input";
+export default Input;
+
+
+###################################################################
+# FILE: src/components/Logo.tsx
+###################################################################
+
+import Link from "next/link";
+
+export default function Logo({ href = "/" }: { href?: string }) {
+  return (
+    <Link href={href} className="inline-flex items-center gap-2 group">
+      <span className="relative flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-crimson to-crimson-dim shadow-glow group-hover:shadow-glow-lg transition-shadow">
+        <span className="text-white font-extrabold text-lg">ر</span>
+      </span>
+      <span className="font-bold text-lg text-zinc-50">
+        مختصر<span className="text-crimson-glow">الروابط</span>
+      </span>
+    </Link>
+  );
+}
+
+
+###################################################################
+# FILE: src/components/Unauthorized.tsx
+###################################################################
+
+import Link from "next/link";
+import Card from "./Card";
+
+export default function Unauthorized() {
+  return (
+    <main className="min-h-screen flex items-center justify-center px-4 bg-grid">
+      <Card className="max-w-md w-full text-center animate-fadeUp">
+        <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-crimson-soft border border-crimson-dim">
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            className="h-8 w-8 text-crimson-glow"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            strokeWidth={2}
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M12 9v3.75m0 3.75h.008M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
+            />
+          </svg>
+        </div>
+        <h1 className="text-2xl font-extrabold text-zinc-50 mb-2">
+          غير مصرح لك بالدخول
+        </h1>
+        <p className="text-muted text-sm mb-6">
+          هذه الصفحة مخصصة للمشرف فقط ولا يمكن الوصول إليها من هذا العنوان.
+        </p>
+        <Link
+          href="/"
+          className="inline-block text-sm text-crimson-glow hover:underline"
+        >
+          العودة إلى الصفحة الرئيسية
+        </Link>
+      </Card>
+    </main>
+  );
+}
+
+
+###################################################################
+# FILE: src/lib/codes.ts
+###################################################################
+
+import { nanoid } from "nanoid";
+import { prisma } from "./prisma";
+
+const ALPHABET =
+  "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+function generateCode(length = 6): string {
+  let code = "";
+  for (let i = 0; i < length; i++) {
+    code += ALPHABET[Math.floor(Math.random() * ALPHABET.length)];
+  }
+  return code;
+}
+
+/** Generates a short code guaranteed not to collide with an existing link. */
+export async function generateUniqueCode(): Promise<string> {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const code = generateCode(6);
+    const existing = await prisma.link.findUnique({ where: { code } });
+    if (!existing) return code;
+  }
+  // Extremely unlikely fallback with a longer, nanoid-based code.
+  return nanoid(10);
+}
+
+
+###################################################################
+# FILE: src/lib/guard.ts
+###################################################################
+
+import { NextResponse } from "next/server";
+import { isAdminAuthenticated } from "./session";
+import { isAllowedAdminIp } from "./ip";
+
+/**
+ * Returns null if the request is allowed to proceed as admin.
+ * Otherwise returns the NextResponse that should be returned immediately.
+ *
+ * Both checks are required: the IP allowlist (per the requirements) AND
+ * a valid signed session (the actual security boundary, since IP headers
+ * can be unreliable depending on hosting setup).
+ */
+export async function requireAdmin(): Promise<NextResponse | null> {
+  if (!isAllowedAdminIp()) {
+    return NextResponse.json({ error: "غير مصرح لك بالدخول" }, { status: 403 });
+  }
+
+  const authed = await isAdminAuthenticated();
+  if (!authed) {
+    return NextResponse.json({ error: "يجب تسجيل الدخول" }, { status: 401 });
+  }
+
+  return null;
+}
+
+
+###################################################################
+# FILE: src/lib/ip.ts
+###################################################################
+
+import { headers } from "next/headers";
+
+/**
+ * Best-effort extraction of the requester's IP address.
+ *
+ * IMPORTANT LIMITATION: when this app runs behind a proxy/host (Vercel,
+ * Nginx, Cloudflare, etc.) the "real" client IP arrives via headers like
+ * x-forwarded-for. These headers can be spoofed by the client unless your
+ * hosting platform strips/overwrites them itself. Treat this check as a
+ * convenience gate, not a security boundary — the admin password + signed
+ * session cookie (see session.ts) is the actual security boundary.
+ */
+export function getClientIp(): string | null {
+  const h = headers();
+
+  // Most hosts (Vercel, Cloudflare, many reverse proxies) set this.
+  const forwarded = h.get("x-forwarded-for");
+  if (forwarded) {
+    // x-forwarded-for can be a comma-separated list; the first entry
+    // is the original client as seen by the first proxy in the chain.
+    const first = forwarded.split(",")[0]?.trim();
+    if (first) return first;
+  }
+
+  const realIp = h.get("x-real-ip");
+  if (realIp) return realIp.trim();
+
+  const cfIp = h.get("cf-connecting-ip");
+  if (cfIp) return cfIp.trim();
+
+  return null;
+}
+
+export function isAllowedAdminIp(): boolean {
+  const allowed = process.env.ADMIN_ALLOWED_IP?.trim();
+  if (!allowed) return true; // not configured -> don't block by IP
+
+  const ip = getClientIp();
+  if (!ip) return false;
+
+  // Normalize possible IPv6-mapped IPv4 addresses like ::ffff:62.201.248.95
+  const normalized = ip.replace("::ffff:", "");
+  return normalized === allowed;
+}
+
+
+###################################################################
+# FILE: src/lib/prisma.ts
+###################################################################
+
+import { PrismaClient } from "@prisma/client";
+
+// Prevent multiple Prisma Client instances in development (hot reload)
+const globalForPrisma = globalThis as unknown as {
+  prisma: PrismaClient | undefined;
+};
+
+export const prisma =
+  globalForPrisma.prisma ??
+  new PrismaClient({
+    log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
+  });
+
+if (process.env.NODE_ENV !== "production") {
+  globalForPrisma.prisma = prisma;
+}
+
+
+###################################################################
+# FILE: src/lib/session.ts
+###################################################################
+
+import { SignJWT, jwtVerify } from "jose";
+import { cookies } from "next/headers";
+
+const COOKIE_NAME = "admin_session";
+const SESSION_DURATION = 60 * 60 * 24 * 7; // 7 days, in seconds
+
+function getSecretKey() {
+  const secret = process.env.SESSION_SECRET;
+  if (!secret || secret.length < 16) {
+    throw new Error(
+      "SESSION_SECRET is missing or too short. Set a long random value in your environment variables."
+    );
+  }
+  return new TextEncoder().encode(secret);
+}
+
+/**
+ * Creates a signed session token for the admin and stores it
+ * in a secure, httpOnly cookie. This is the "logged in" state.
+ */
+export async function createAdminSession() {
+  const token = await new SignJWT({ role: "admin" })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime(`${SESSION_DURATION}s`)
+    .sign(getSecretKey());
+
+  cookies().set(COOKIE_NAME, token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: SESSION_DURATION,
+  });
+}
+
+/**
+ * Verifies the admin session cookie. Returns true only if a valid,
+ * unexpired, correctly-signed token is present.
+ */
+export async function isAdminAuthenticated(): Promise<boolean> {
+  const token = cookies().get(COOKIE_NAME)?.value;
+  if (!token) return false;
+
+  try {
+    const { payload } = await jwtVerify(token, getSecretKey());
+    return payload.role === "admin";
+  } catch {
+    return false;
+  }
+}
+
+export function destroyAdminSession() {
+  cookies().set(COOKIE_NAME, "", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: 0,
+  });
+}
+
+
+###################################################################
+# FILE: src/middleware.ts
+###################################################################
+
+import { NextRequest, NextResponse } from "next/server";
+
+// This middleware runs on the edge before any page/route renders.
+// It is a fast first line of defense; the authoritative checks (signed
+// session + IP allowlist) still happen again in the admin layout and in
+// every admin API route via requireAdmin(), since headers reaching this
+// middleware can in principle be the same potentially-spoofable headers.
+const ADMIN_PREFIX = "/admin";
+
+function getIp(req: NextRequest): string | null {
+  const forwarded = req.headers.get("x-forwarded-for");
+  if (forwarded) {
+    const first = forwarded.split(",")[0]?.trim();
+    if (first) return first;
+  }
+  const realIp = req.headers.get("x-real-ip");
+  if (realIp) return realIp.trim();
+  const cfIp = req.headers.get("cf-connecting-ip");
+  if (cfIp) return cfIp.trim();
+  return null;
+}
+
+export function middleware(req: NextRequest) {
+  const { pathname } = req.nextUrl;
+
+  if (pathname.startsWith(ADMIN_PREFIX)) {
+    const allowed = process.env.ADMIN_ALLOWED_IP?.trim();
+    if (allowed) {
+      const ip = getIp(req)?.replace("::ffff:", "");
+      if (ip !== allowed) {
+        // Let the request through to the admin layout, which renders
+        // the Arabic "غير مصرح لك بالدخول" screen. We don't redirect or
+        // block here so the user gets a proper page instead of a blank
+        // network error.
+        return NextResponse.next();
+      }
+    }
+  }
+
+  return NextResponse.next();
+}
+
+export const config = {
+  matcher: ["/admin/:path*"],
+};
+
+
+###################################################################
+# FILE: tailwind.config.js
+###################################################################
+
+/** @type {import('tailwindcss').Config} */
+module.exports = {
+  content: [
+    "./src/app/**/*.{js,ts,jsx,tsx}",
+    "./src/components/**/*.{js,ts,jsx,tsx}",
+  ],
+  theme: {
+    extend: {
+      colors: {
+        bg: {
+          DEFAULT: "#070708",
+          panel: "#0e0e10",
+          card: "#121214",
+        },
+        crimson: {
+          DEFAULT: "#e3122a",
+          dim: "#8c0f1f",
+          glow: "#ff1f3d",
+          soft: "#3a0b10",
+        },
+        line: "#1f1f22",
+        muted: "#8a8a90",
+      },
+      fontFamily: {
+        sans: ["var(--font-cairo)", "Tahoma", "Arial", "sans-serif"],
+      },
+      boxShadow: {
+        glow: "0 0 24px rgba(227, 18, 42, 0.35)",
+        "glow-lg": "0 0 60px rgba(227, 18, 42, 0.25)",
+        "inner-line": "inset 0 0 0 1px rgba(227,18,42,0.18)",
+      },
+      keyframes: {
+        fadeUp: {
+          "0%": { opacity: "0", transform: "translateY(10px)" },
+          "100%": { opacity: "1", transform: "translateY(0)" },
+        },
+        pulseGlow: {
+          "0%, 100%": { boxShadow: "0 0 18px rgba(227,18,42,0.25)" },
+          "50%": { boxShadow: "0 0 38px rgba(227,18,42,0.55)" },
+        },
+        scanline: {
+          "0%": { backgroundPosition: "0 0" },
+          "100%": { backgroundPosition: "0 100%" },
+        },
+        spin: {
+          "0%": { transform: "rotate(0deg)" },
+          "100%": { transform: "rotate(360deg)" },
+        },
+      },
+      animation: {
+        fadeUp: "fadeUp 0.5s ease-out both",
+        pulseGlow: "pulseGlow 2.4s ease-in-out infinite",
+        spinSlow: "spin 6s linear infinite",
+      },
+    },
+  },
+  plugins: [],
+};
+
+
+###################################################################
+# FILE: tsconfig.json
+###################################################################
+
+{
+  "compilerOptions": {
+    "target": "ES2017",
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "allowJs": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "preserve",
+    "incremental": true,
+    "plugins": [{ "name": "next" }],
+    "paths": {
+      "@/*": ["./src/*"]
+    }
+  },
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
+  "exclude": ["node_modules"]
+}
+
